@@ -1,3 +1,5 @@
+apply plugin: 'com.android.library'
+
 ext {
     // Fallbacks used only when the host app has not defined variables.gradle.
     capAdWaterfallCompileSdk = rootProject.ext.has('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 36
