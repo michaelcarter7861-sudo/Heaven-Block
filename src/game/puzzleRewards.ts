@@ -1,3 +1,4 @@
+import { IS_PORTAL_BUILD } from '../config/portalConfig';
 import { isAdMobAvailable } from './admob';
 import { showRewardedAd, type RewardedAdResult } from './monetization';
 
@@ -14,18 +15,30 @@ const webProvider = () => typeof window === 'undefined' ? undefined : window.sho
 let pending = false;
 
 export function canRequestPuzzleReward(noAdsOwned = false): boolean {
+  // Portal builds (CrazyGames / Yandex) provide the rewarded video themselves.
+  if (IS_PORTAL_BUILD) return true;
   return noAdsOwned || isAdMobAvailable() || Boolean(webProvider());
+}
+
+export interface PuzzleRewardOptions {
+  noAdsOwned?: boolean;
+  /** Called when a portal rewarded video opens (game audio must mute). */
+  onAudioPause?: () => void;
+  /** Always called after the ad closes, on every exit path. */
+  onAudioResume?: () => void;
 }
 
 export async function requestPuzzleReward(
   rewardType: PuzzleReward,
-  { noAdsOwned = false } = {},
+  { noAdsOwned = false, onAudioPause, onAudioResume }: PuzzleRewardOptions = {},
 ): Promise<RewardedAdResult> {
   const unavailable = { rewarded: false, rewardType, skippedAsVip: false, message: 'Rewarded ad unavailable. Please try again later.' };
   if (pending || !canRequestPuzzleReward(noAdsOwned)) return unavailable;
   pending = true;
   try {
-    if (noAdsOwned || isAdMobAvailable()) return await showRewardedAd(rewardType, { noAdsOwned });
+    if (noAdsOwned || IS_PORTAL_BUILD || isAdMobAvailable()) {
+      return await showRewardedAd(rewardType, { noAdsOwned, onAudioPause, onAudioResume });
+    }
     const provider = webProvider();
     return (await provider?.(rewardType)) === true
       ? { rewarded: true, rewardType, skippedAsVip: false }
@@ -41,7 +54,7 @@ export async function requestPuzzleReward(
 export async function requestRewardedAd(
   placement: PuzzleReward,
   onReward: () => void,
-  options?: { noAdsOwned?: boolean },
+  options?: PuzzleRewardOptions,
 ): Promise<RewardedAdResult> {
   const result = await requestPuzzleReward(placement, options);
   if (result.rewarded) onReward();

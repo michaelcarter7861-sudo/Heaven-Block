@@ -3,6 +3,7 @@ import {
   requestAdConsent as refreshNativeAdConsent,
   showNativeRewardedAd,
 } from './admob';
+import { IS_PORTAL_BUILD } from '../config/portalConfig';
 import type { AdRewardType, DifficultyTier, MonetizationState, StoreProductId } from './types';
 
 export interface RewardedAdResult {
@@ -533,13 +534,40 @@ export function cancelRewardedAd(): void {
  */
 export async function showRewardedAd(
   rewardType: AdRewardType,
-  options?: { noAdsOwned?: boolean; durationMs?: number }
+  options?: {
+    noAdsOwned?: boolean;
+    durationMs?: number;
+    /** Called when a portal rewarded video opens (game audio must mute). */
+    onAudioPause?: () => void;
+    /** Always called after a portal ad closes, on every exit path. */
+    onAudioResume?: () => void;
+  }
 ): Promise<RewardedAdResult> {
   if (options?.noAdsOwned) {
     return {
       rewarded: true,
       rewardType,
       skippedAsVip: true,
+    };
+  }
+
+  // Portal builds (CrazyGames / Yandex): the portal SDK owns the ad and the
+  // audio pause/resume hooks fire on every exit path.
+  if (IS_PORTAL_BUILD) {
+    const { showRewardedAd: showPortalAdViaManager } = await import('../services/adManager');
+    const portalResult = await showPortalAdViaManager(rewardType, {
+      onAudioPause: options?.onAudioPause,
+      onAudioResume: options?.onAudioResume,
+    });
+    return {
+      rewarded: portalResult.rewarded,
+      rewardType,
+      skippedAsVip: false,
+      message: portalResult.rewarded
+        ? undefined
+        : portalResult.reason === 'skipped'
+          ? 'Reward not granted — the video was closed early.'
+          : 'Ad unavailable right now. Please try again in a moment.',
     };
   }
 

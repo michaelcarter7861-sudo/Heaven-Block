@@ -4,8 +4,6 @@ import { ConservatorySill, ConservatoryRain, NappingCat, SanctuaryControls } fro
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ENABLE_FULL_META } from './game/features';
 import { requestRewardedAd } from './game/puzzleRewards';
-import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
-import { StatusBar, Style } from '@capacitor/status-bar';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Film,
@@ -103,7 +101,18 @@ import {
   type RewardedAdPreviewStatus,
 } from './game/monetization';
 import { initAdMob } from './game/admob';
+import { SystemBars, SystemBarsStyle } from '@capacitor/core';
+import { StatusBar, Style } from '@capacitor/status-bar';
 import { ADS_CONFIG } from './config/adsConfig';
+import { IS_NATIVE, IS_PORTAL_BUILD, NATIVE_AD_BUILD } from './config/portalConfig';
+import { subscribePortalLang } from './config/portalI18n';
+import {
+  initPortal,
+  notifyGameplayStart,
+  notifyGameplayStop,
+  notifyHappyTime,
+  portalText,
+} from './services/portalSdk';
 import {
   hideNativeSplashScreen,
   registerAndroidBackHandler,
@@ -201,9 +210,16 @@ interface FloatingBanner {
   subtext?: string;
 }
 
-/** Android uses immersive bars; a swipe can reveal light system icons temporarily. */
+/**
+ * Android uses immersive bars; a swipe can reveal light system icons temporarily.
+ *
+ * `NATIVE_AD_BUILD` is a build-time constant folded to `false` for portal
+ * builds, so the Capacitor imports above are tree-shaken out of those bundles.
+ * The platform check itself is precomputed in `portalConfig` (IS_NATIVE), which
+ * lets Rollup drop the lazy `@capacitor/core` web shim too.
+ */
 async function applyAndroidGameBars() {
-  if (Capacitor.getPlatform() !== 'android') return;
+  if (!NATIVE_AD_BUILD || !IS_NATIVE) return;
   // Each operation is independent: older Android versions may reject background colors.
   await Promise.allSettled([
     StatusBar.setStyle({ style: Style.Dark }),
@@ -536,6 +552,13 @@ export default function App() {
   const [reviveStatus, setReviveStatus] = useState<string | null>(null);
   const [rewardPending, setRewardPending] = useState(false);
   const [devAdStatus, setDevAdStatus] = useState<string | null>(null);
+  const [portalLang, setPortalLang] = useState<'en' | 'ru'>('en');
+  // True only while a rewarded video is on screen, so game audio never plays
+  // over an ad and always comes back afterwards.
+  const [adAudioPaused, setAdAudioPaused] = useState(false);
+  const adAudioPausedRef = useRef(false);
+  const phaseRef = useRef<'title' | 'playing' | 'paused' | 'gameover' | 'victory'>('title');
+  phaseRef.current = phase;
   const dragHoverRef = useRef<{ row?: number; col?: number; overPocket: boolean }>({ overPocket: false });
   const gameOverTimerRef = useRef<number | null>(null);
   const [dragSession, setDragSession] = useState<Pick<DragSession, 'source' | 'piece' | 'hasMoved'> | null>(null);
@@ -603,6 +626,31 @@ export default function App() {
       .catch(() => undefined);
   }, []);
 
+  // Portal SDK boot (CrazyGames / Yandex Games). Non-portal builds resolve
+  // immediately with English and touch nothing. Yandex may switch us to RU.
+  useEffect(() => {
+    if (!IS_PORTAL_BUILD) return;
+    let active = true;
+    void initPortal().then((session) => {
+      if (!active) return;
+      setPortalLang(session.lang);
+    });
+    const unsubscribe = subscribePortalLang((next) => setPortalLang(next));
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  // Portal UX lock: portals reject the browser context menu over the play
+  // surface (right-click / long-press would otherwise offer "Save image as…").
+  useEffect(() => {
+    if (!IS_PORTAL_BUILD) return;
+    const onContextMenu = (event: MouseEvent) => event.preventDefault();
+    window.addEventListener('contextmenu', onContextMenu);
+    return () => window.removeEventListener('contextmenu', onContextMenu);
+  }, []);
+
   // Refresh ad privacy state on every native app launch (AdMob isolation shim;
   // the rewarded waterfall above is the only ad path that can show a video).
   useEffect(() => {
@@ -644,6 +692,14 @@ export default function App() {
     cozyAudio.setMuted(muted);
   }, [muted]);
 
+  // Portal ads mute every clip while the video is on screen (and always unmute
+  // afterwards, see adAudioResume callbacks).
+  useEffect(() => {
+    adAudioPausedRef.current = adAudioPaused;
+    if (adAudioPaused) cozyAudio.suspend();
+    else cozyAudio.resume();
+  }, [adAudioPaused]);
+
   useEffect(() => {
     cozyAudio.setAmbientEnabled(Boolean(settings.ambientSoundEnabled));
   }, [settings.ambientSoundEnabled]);
@@ -656,6 +712,16 @@ export default function App() {
     document.body.dataset.state =
       phase === 'victory' ? 'gameover' : phase;
   }, [phase]);
+
+  // Portal lifecycle telemetry: gameplay "start" only while a run is actually
+  // playable; stop on pause / game over / victory / title / leave-match.
+  useEffect(() => {
+    if (!IS_PORTAL_BUILD) return;
+    const playing =
+      phase === 'playing' && appView === 'puzzle' && !showLeaveMatchModal;
+    if (playing) notifyGameplayStart();
+    else notifyGameplayStop();
+  }, [phase, appView, showLeaveMatchModal]);
 
   // Persist to localStorage
   useEffect(() => {
@@ -791,7 +857,7 @@ export default function App() {
     const handleVisibilityChange = () => {
       if (document.hidden) {
         flushAndSuspend();
-      } else {
+      } else if (!adAudioPausedRef.current) {
         cozyAudio.resume();
       }
     };
@@ -802,7 +868,10 @@ export default function App() {
     window.addEventListener('pagehide', handlePageHide);
     const unregisterNativeLifecycle = registerAppLifecycleHandler({
       onPause: flushAndSuspend,
-      onResume: () => { cozyAudio.resume(); void applyAndroidGameBars(); },
+      onResume: () => {
+        if (!adAudioPausedRef.current) cozyAudio.resume();
+        void applyAndroidGameBars();
+      },
     });
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -1300,6 +1369,11 @@ export default function App() {
         setBoardShakeKey((k) => k + 1);
       }
 
+      // Portal "happy time" hook: level-up or a big multi-line / cascade clear.
+      if (outcome.totalClearedLines >= 2 || outcome.cascadeCount > 0) {
+        notifyHappyTime();
+      }
+
       // Haptics + Audio + Rich Feedback Banner
       triggerHaptic(
         outcome.cascadeCount > 0 || outcome.totalClearedLines >= 3
@@ -1726,7 +1800,11 @@ export default function App() {
   const handleReviveClear3x3 = useCallback(async () => {
     if (reviveUsed || phase !== 'gameover' || rewardPending) return;
     setRewardPending(true);
-    setReviveStatus('Preparing optional reward…');
+    setReviveStatus(
+      IS_PORTAL_BUILD
+        ? portalText('watchAdToContinue')
+        : 'Preparing optional reward…'
+    );
     const context = rewardContextRef.current;
     const res = await requestRewardedAd('REVIVE_CLEAR_3X3', () => {
       if (context !== rewardContextRef.current) return;
@@ -1788,9 +1866,27 @@ export default function App() {
           ? `Revive Active · ${preLossStreak}/5 Streak Saved`
           : 'Revive Bonus Active'
       );
-    }, { noAdsOwned: monetization.noAdsBundlePurchased });
+    }, {
+      noAdsOwned: monetization.noAdsBundlePurchased,
+      // Portal rewarded video: mute game audio for the whole ad, tell the
+      // portal gameplay paused, then always restore both on every exit path.
+      onAudioPause: () => {
+        setAdAudioPaused(true);
+        notifyGameplayStop();
+      },
+      onAudioResume: () => {
+        setAdAudioPaused(false);
+        if (phaseRef.current === 'playing') notifyGameplayStart();
+      },
+    });
     setRewardPending(false);
-    if (!res.rewarded && context === rewardContextRef.current) setReviveStatus(res.message ?? "Reward unavailable");
+    if (!res.rewarded && context === rewardContextRef.current) {
+      // `rewarded === false` covers skipped, busy and unavailable. Portal copy is
+      // localized; native builds keep the existing provider message.
+      setReviveStatus(
+        IS_PORTAL_BUILD ? portalText('adUnavailable') : res.message ?? 'Reward unavailable'
+      );
+    }
   }, [
     rewardPending,
     reviveUsed,
@@ -2791,7 +2887,7 @@ export default function App() {
                 <dl className="grid grid-cols-3 divide-x divide-current/15 rounded-xl border border-current/15 py-2 text-center">
                   {[['Best Score', bestScore], ['Daily Streak', dailyStreak(completedDailyDates)], ['Total Lines', lifetimeStats.totalLinesCleared]].map(([label, value]) => <div key={label}><dt className="text-[10px] font-semibold">{label}</dt><dd className="font-mono-num font-bold">{value.toLocaleString()}</dd></div>)}
                 </dl>
-                <div className="flex items-center justify-between gap-2 text-xs"><SanctuaryControls night={nightCandleMode} muted={muted} onTheme={() => setNightCandleMode(v => !v)} onSound={toggleMute} onSettings={() => setShowSettingsModal(true)} /><PWAInstallButton /></div>
+                <div className="flex items-center justify-between gap-2 text-xs"><SanctuaryControls night={nightCandleMode} muted={muted} onTheme={() => setNightCandleMode(v => !v)} onSound={toggleMute} onSettings={() => setShowSettingsModal(true)} />{!IS_PORTAL_BUILD && <PWAInstallButton />}</div>
               </footer>
             </section>
           </main>
@@ -3020,15 +3116,16 @@ export default function App() {
       data-visual-theme={visualTheme}
       data-conservatory={conservatory}
       data-puzzle-ambience={puzzleAmbience}
-      className={`safe-area-shell ${appView === 'puzzle' ? 'play-shell' : 'min-h-dvh'} ${dragSession?.hasMoved ? 'is-dragging' : ''} w-full overflow-x-hidden flex flex-col justify-between select-none text-[#2A1F15] dark:text-[#F5EDE1] transition-colors duration-300 ${ambienceBgClass}`}
+      data-portal-lang={IS_PORTAL_BUILD ? portalLang : undefined}
+      className={`safe-area-shell ${appView === 'puzzle' ? 'play-shell' : 'min-h-dvh'} ${IS_PORTAL_BUILD ? 'portal-shell' : ''} ${dragSession?.hasMoved ? 'is-dragging' : ''} w-full overflow-x-hidden flex flex-col justify-between select-none text-[#2A1F15] dark:text-[#F5EDE1] transition-colors duration-300 ${ambienceBgClass}`}
     >
       {conservatory === 'rain' && <ConservatoryRain />}
       {!ENABLE_FULL_META ? (
         <header inert={phase === 'gameover'} className="relative mx-auto flex h-[52px] shrink-0 w-full max-w-[620px] items-center justify-between gap-2 px-2">
           <button aria-label="Pause game" type="button" className="game-button grid size-10 shrink-0 place-items-center rounded-xl" onClick={() => { if (phase === 'playing' && !dragSessionRef.current) setPhase('paused'); }}><Pause className="size-6 fill-current" /></button>
           <dl className="flex min-w-0 items-center gap-3 text-center text-[9px] font-bold uppercase">
-            <div><dt>Score</dt><dd data-testid="score-value" className="text-lg leading-5 tabular-nums">{score.toLocaleString()}</dd></div>
-            <div><dt>Best</dt><dd data-testid="best-score-value" className="text-sm leading-5 tabular-nums">{runStats.bestScore.toLocaleString()}</dd></div>
+            <div><dt>{IS_PORTAL_BUILD ? portalText('score') : 'Score'}</dt><dd data-testid="score-value" className="text-lg leading-5 tabular-nums">{score.toLocaleString()}</dd></div>
+            <div><dt>{IS_PORTAL_BUILD ? portalText('best') : 'Best'}</dt><dd data-testid="best-score-value" className="text-sm leading-5 tabular-nums">{runStats.bestScore.toLocaleString()}</dd></div>
             <div data-testid={mode === 'zen' ? 'zen-tier-indicator' : undefined} className="rounded-lg bg-white/10 px-2 py-1 text-[9px]">LVL {mode === 'zen' ? activeTier.tier : levelNumber}</div>
           </dl>
           <div className="flex shrink-0 gap-1">

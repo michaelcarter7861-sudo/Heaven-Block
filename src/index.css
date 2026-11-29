@@ -116,6 +116,50 @@
       overflow: visible;
     }
   }
+
+  /* ---------------------------------------------------------------------
+     Web portal builds (CrazyGames / Yandex Games).
+     Locked-down shell: no text selection, no context menu, no page scroll
+     behind the board, and one centred crisp column on desktop 1280x720 and
+     1920x1080 without horizontal overflow.
+     --------------------------------------------------------------------- */
+  .portal-shell {
+    width: 100%;
+    max-width: 100vw;
+    margin-inline: auto;
+    overflow-x: hidden;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .portal-shell input,
+  .portal-shell textarea {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  @media (min-width: 1024px) {
+    .portal-shell {
+      max-width: 1280px;
+      margin-inline: auto;
+    }
+    .portal-shell > main {
+      max-width: 1180px;
+      margin-inline: auto;
+    }
+  }
+
+  @media (min-width: 1600px) {
+    .portal-shell {
+      max-width: 1440px;
+    }
+    .portal-shell > main {
+      max-width: 1280px;
+    }
+  }
 }
 
 @keyframes tile-pop {

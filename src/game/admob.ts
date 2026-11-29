@@ -1,5 +1,3 @@
-import { Capacitor } from '@capacitor/core';
-
 /**
  * AdMob privacy surface (Settings row + `adConsentStatus`).
  *
@@ -32,10 +30,16 @@ export interface NativeRewardedAdResult {
 const NOT_REQUIRED_MESSAGE =
   'This build uses Unity Ads and Start.io rewarded video only. No Google UMP consent step is required.';
 
-/** Kept for Settings parity: true only inside the native Android/iOS shell. */
+/**
+ * Kept for Settings parity: true only inside the native Android/iOS shell.
+ *
+ * Read from Vite's compile-time platform constant instead of importing
+ * @capacitor/core, so portal bundles stay free of Capacitor code.
+ */
 export function isAdMobAvailable(): boolean {
   try {
-    return Capacitor.isNativePlatform();
+    const cap = (import.meta as unknown as { env?: { VITE_NATIVE?: string } }).env;
+    return cap?.VITE_NATIVE === 'true';
   } catch {
     return false;
   }

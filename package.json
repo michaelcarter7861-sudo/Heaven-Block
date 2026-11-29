@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "tsc --noEmit && vite build",
+    "build:crazy": "VITE_PORTAL=crazy tsc --noEmit && VITE_PORTAL=crazy vite build",
+    "build:yandex": "VITE_PORTAL=yandex tsc --noEmit && VITE_PORTAL=yandex vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",

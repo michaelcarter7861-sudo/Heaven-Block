@@ -1,6 +1,9 @@
 node_modules/
 build/
 dist/
+# Portal build outputs (npm run build:crazy / build:yandex -> ZIP artifacts in CI).
+dist-crazy/
+dist-yandex/
 coverage/
 .DS_Store
 *.log

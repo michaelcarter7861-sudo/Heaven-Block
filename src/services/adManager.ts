@@ -1,6 +1,17 @@
-import { Capacitor } from '@capacitor/core';
 import { AdWaterfall } from 'capacitor-ad-waterfall';
 import { ADS_CONFIG } from '../config/adsConfig';
+import {
+  IS_NATIVE,
+  IS_PORTAL_BUILD,
+  NATIVE_AD_BUILD,
+  PORTAL,
+} from '../config/portalConfig';
+import {
+  initPortal,
+  portalText,
+  showPortalRewardedAd,
+  type PortalAdResult,
+} from './portalSdk';
 
 /**
  * Singleton rewarded-video manager.
@@ -12,9 +23,9 @@ import { ADS_CONFIG } from '../config/adsConfig';
  *  - One show request at a time, so a double tap cannot open two videos or
  *    grant two rewards.
  *
- * The waterfall order (Unity Ads -> Start.io) lives in the native plugin; this
- * module only talks to the `AdWaterfall` Capacitor proxy, and the proxy's web
- * implementation is a safe no-op.
+ * Portal builds (VITE_PORTAL=crazy|yandex) route exclusively to
+ * `portalSdk.ts`; the native Capacitor waterfall (Unity Ads -> Start.io) is
+ * loaded dynamically and therefore never ships in a portal bundle.
  */
 
 export interface RewardedAdOutcome {
@@ -24,6 +35,14 @@ export interface RewardedAdOutcome {
   /** 'skipped' | 'unavailable' | 'error' | 'busy' */
   reason?: string;
 }
+
+type AdWaterfallBridge = typeof AdWaterfall;
+
+/**
+ * Rollup folds `NATIVE_AD_BUILD` to `false` in portal builds, so the
+ * Capacitor/Unity/Start.io imports above are tree-shaken out of those bundles.
+ */
+const nativeBridge: AdWaterfallBridge | null = NATIVE_AD_BUILD ? AdWaterfall : null;
 
 const UNAVAILABLE: RewardedAdOutcome = {
   rewarded: false,
@@ -42,11 +61,7 @@ let initialized = false;
 let showInFlight: Promise<RewardedAdOutcome> | null = null;
 
 function isNativeRuntime(): boolean {
-  try {
-    return Capacitor.isNativePlatform();
-  } catch {
-    return false;
-  }
+  return NATIVE_AD_BUILD && IS_NATIVE && nativeBridge !== null;
 }
 
 function isDevMode(): boolean {
@@ -60,13 +75,19 @@ function isDevMode(): boolean {
  * a fire-and-forget effect: it never rejects.
  */
 export async function initAds(): Promise<boolean> {
+  // Portal builds: only the portal SDK is initialized (no Capacitor/AdMob).
+  if (IS_PORTAL_BUILD) {
+    await initPortal();
+    return true;
+  }
+
   if (initialized) return true;
   if (initializePromise) return initializePromise;
 
   initializePromise = (async () => {
-    if (!isNativeRuntime()) return false;
+    if (!nativeBridge) return false;
     try {
-      await AdWaterfall.initialize({
+      await nativeBridge.initialize({
         unityGameId: ADS_CONFIG.unityGameId,
         unityRewardedPlacementId: ADS_CONFIG.unityRewardedPlacementId,
         startIoAppId: ADS_CONFIG.startIoAppId,
@@ -91,12 +112,32 @@ export async function initAds(): Promise<boolean> {
  * `reason` is only a diagnostics/analytics label; it does not pick a provider.
  * The native waterfall decides (Unity first, Start.io fallback).
  */
-export async function showRewardedAd(reason: string): Promise<RewardedAdOutcome> {
+export async function showRewardedAd(
+  reason: string,
+  options?: {
+    onAudioPause?: () => void;
+    onAudioResume?: () => void;
+  }
+): Promise<RewardedAdOutcome> {
   if (showInFlight) {
     return { rewarded: false, provider: 'none', reason: 'busy' };
   }
 
   showInFlight = (async (): Promise<RewardedAdOutcome> => {
+    // Portal builds (CrazyGames / Yandex): the portal SDK owns the ad, and the
+    // audio pause/resume hooks are guaranteed to fire on every exit path.
+    if (IS_PORTAL_BUILD) {
+      await initPortal();
+      const pause = options?.onAudioPause ?? (() => undefined);
+      const resume = options?.onAudioResume ?? (() => undefined);
+      const result: PortalAdResult = await showPortalRewardedAd(pause, resume);
+      return {
+        rewarded: result.rewarded === true,
+        provider: result.provider,
+        reason: result.rewarded ? undefined : result.reason ?? 'unavailable',
+      };
+    }
+
     // Browser / Cloudflare Pages / desktop: no native ads and no simulation in
     // production. A short dev-only stand-in keeps local previews usable.
     if (!isNativeRuntime()) {
@@ -108,10 +149,10 @@ export async function showRewardedAd(reason: string): Promise<RewardedAdOutcome>
     }
 
     const ready = await initAds();
-    if (!ready) return UNAVAILABLE;
+    if (!ready || !nativeBridge) return UNAVAILABLE;
 
     try {
-      const result = await AdWaterfall.showRewarded({ placement: reason });
+      const result = await nativeBridge.showRewarded({ placement: reason });
       const rewarded = result?.rewarded === true;
       return {
         rewarded,
@@ -129,16 +170,21 @@ export async function showRewardedAd(reason: string): Promise<RewardedAdOutcome>
   return showInFlight;
 }
 
-/** True only inside the native shell (web builds have no rewarded inventory). */
+/**
+ * True inside the native shell, or inside a portal build (where the portal SDK
+ * provides rewarded video).
+ */
 export function isRewardedAdSupported(): boolean {
-  return isNativeRuntime();
+  return IS_PORTAL_BUILD || isNativeRuntime();
 }
 
 /** True when at least one provider has a rewarded video loaded. */
 export async function isRewardedAdReady(): Promise<boolean> {
+  if (IS_PORTAL_BUILD) return PORTAL !== undefined;
   if (!isNativeRuntime()) return false;
+  if (!nativeBridge) return false;
   try {
-    const ready = await AdWaterfall.isRewardedReady();
+    const ready = await nativeBridge.isRewardedReady();
     return Boolean(ready?.unity || ready?.startio);
   } catch {
     return false;
@@ -147,11 +193,14 @@ export async function isRewardedAdReady(): Promise<boolean> {
 
 /** Human-readable message for a non-rewarded outcome. */
 export function getAdUnavailableMessage(outcome: RewardedAdOutcome): string {
+  if (IS_PORTAL_BUILD && outcome.reason !== 'skipped' && outcome.reason !== 'busy') {
+    return portalText('adUnavailable');
+  }
   if (outcome.reason === 'skipped') {
     return 'Reward not granted — the video was closed early.';
   }
   if (outcome.reason === 'busy') {
     return 'An ad is already opening. Please wait a moment.';
   }
-  return ADS_CONFIG.unavailableMessage;
+  return 'Ad unavailable right now. Please try again in a moment.';
 }
