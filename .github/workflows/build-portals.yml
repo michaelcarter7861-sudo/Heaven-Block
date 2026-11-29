@@ -1,0 +1,111 @@
+name: 🌐 Build HavenBlocks Portal ZIPs
+
+# Produces the two upload-ready HTML5 portal packages:
+#   havenblocks-crazygames.zip  -> CrazyGames (SDK v3)
+#   havenblocks-yandex.zip      -> Yandex Games (YaGames SDK)
+# Each ZIP has index.html at its ROOT (no wrapper folder), which is exactly what
+# both portals expect when you upload a browser game archive.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: portals-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-portals:
+    name: 📦 Build CrazyGames + Yandex ZIPs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: 📥 Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 📦 Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: 🧰 Install dependencies
+        run: npm ci
+
+      - name: 🔍 Type check + unit tests
+        run: |
+          npm run lint
+          npm test
+
+      - name: 🎮 Build CrazyGames bundle
+        run: npm run build:crazy
+
+      - name: 🅨 Build Yandex Games bundle
+        run: npm run build:yandex
+
+      - name: 🧪 Verify portal isolation
+        run: |
+          set -euo pipefail
+          test -f dist-crazy/index.html
+          test -f dist-yandex/index.html
+
+          echo "CrazyGames SDK tag:"
+          grep -F 'https://sdk.crazygames.com/crazygames-sdk-v3.js' dist-crazy/index.html
+          if grep -q '/sdk.js' dist-crazy/index.html; then
+            echo "::error::Yandex SDK leaked into the CrazyGames build"; exit 1
+          fi
+
+          echo "Yandex SDK tag:"
+          grep -F '/sdk.js' dist-yandex/index.html
+          if grep -q 'crazygames-sdk' dist-yandex/index.html; then
+            echo "::error::CrazyGames SDK leaked into the Yandex build"; exit 1
+          fi
+
+          # Native ad / Capacitor code must not ship in portal bundles.
+          if grep -rIl 'UnityAds\|startapp\|capacitor-ad-waterfall\|@capacitor' dist-crazy dist-yandex; then
+            echo "::error::Native ad code leaked into a portal bundle"; exit 1
+          fi
+
+          # Default build must contain neither portal SDK.
+          npm run build
+          if grep -q 'crazygames-sdk\|/sdk.js' dist/index.html; then
+            echo "::error::A portal SDK leaked into the default build"; exit 1
+          fi
+
+      - name: 🗜️ Package CrazyGames ZIP (index.html at root)
+        run: |
+          set -euo pipefail
+          cd dist-crazy
+          zip -r -9 ../havenblocks-crazygames.zip . -x '*.DS_Store'
+
+      - name: 🗜️ Package Yandex ZIP (index.html at root)
+        run: |
+          set -euo pipefail
+          cd dist-yandex
+          zip -r -9 ../havenblocks-yandex.zip . -x '*.DS_Store'
+
+      - name: 📋 Show archive contents
+        run: |
+          unzip -l havenblocks-crazygames.zip | head -20
+          unzip -l havenblocks-yandex.zip | head -20
+
+      - name: ⬆️ Upload CrazyGames artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: havenblocks-crazygames
+          path: havenblocks-crazygames.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: ⬆️ Upload Yandex Games artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: havenblocks-yandex
+          path: havenblocks-yandex.zip
+          if-no-files-found: error
+          retention-days: 30

@@ -3,6 +3,8 @@ import { Check, Copy, Download, ExternalLink, Share2, X } from 'lucide-react';
 import { renderHavenPostcardToCanvas } from '../game/postcard';
 import { getSharePlayUrl } from '../game/monetization';
 import { normalizeSeedCode } from '../game/shapes';
+import { PORTAL_HIDE_EXTERNAL_LINKS } from '../config/portalConfig';
+import { usePortalLang } from '../config/portalI18n';
 import type { HavenProgress, HerbariumProgress } from '../game/types';
 
 interface PostcardModalProps {
@@ -26,6 +28,7 @@ export const PostcardModal: React.FC<PostcardModalProps> = ({
   seedCode = 'HAVEN-2026',
   onClose,
 }) => {
+  usePortalLang();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [pngUrl, setPngUrl] = useState<string>('');
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
@@ -174,7 +177,7 @@ export const PostcardModal: React.FC<PostcardModalProps> = ({
               Seed: {cleanSeed}
             </span>
           </div>
-          {canonicalDuelUrl ? (
+          {canonicalDuelUrl && !PORTAL_HIDE_EXTERNAL_LINKS ? (
             <a
               href={canonicalDuelUrl}
               data-testid="postcard-canonical-url"
@@ -209,6 +212,8 @@ export const PostcardModal: React.FC<PostcardModalProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2">
+          {/* Portal builds never hand the player an outbound link. */}
+          {!PORTAL_HIDE_EXTERNAL_LINKS && (
           <button
             type="button"
             data-testid="copy-postcard-link-btn"
@@ -227,6 +232,7 @@ export const PostcardModal: React.FC<PostcardModalProps> = ({
               </>
             )}
           </button>
+          )}
 
           {pngUrl ? (
             <a
@@ -253,7 +259,7 @@ export const PostcardModal: React.FC<PostcardModalProps> = ({
             </a>
           ) : null}
 
-          {canUseNativeShare && (
+          {canUseNativeShare && !PORTAL_HIDE_EXTERNAL_LINKS && (
             <button
               type="button"
               data-testid="share-postcard-native-btn"

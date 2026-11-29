@@ -36,6 +36,8 @@ import {
 } from '../game/shapes';
 import type { GameMode, JournalTabId, ShopTabId } from '../game/types';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
+import { PORTAL } from '../config/portalConfig';
+import { t, usePortalLang } from '../config/portalI18n';
 
 interface TitleScreenProps {
   selectedMode: GameMode;
@@ -106,6 +108,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenSettings,
   onOpenPrivacyTerms,
 }) => {
+  usePortalLang(); // re-render when Yandex switches the copy to Russian
   const [copied, setCopied] = useState(false);
   const [copyFallbackText, setCopyFallbackText] = useState<string | null>(null);
   const todayKey = useMemo(() => getTodayDateKey(), []);
@@ -181,7 +184,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </div>
 
           <div className="order-2 sm:ml-auto flex items-center gap-1.5">
-            <PWAInstallButton />
+            {/* PWA install prompts are meaningless (and rejected) inside a portal. */}
+            {!PORTAL && <PWAInstallButton />}
             <button
               type="button"
               data-testid="title-gem-badge"
@@ -424,7 +428,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             }`}
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>Story</span>
+            <span>{PORTAL ? t('story') : 'Story'}</span>
           </button>
 
           <button
@@ -456,7 +460,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             }`}
           >
             <InfinityIcon className="w-3.5 h-3.5 shrink-0" />
-            <span>Endless Zen</span>
+            <span>{PORTAL ? t('endless') : 'Endless Zen'}</span>
           </button>
         </div>
 
@@ -709,7 +713,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       ? `Start Story (Lv ${selectedLevel})`
                       : selectedMode === 'duel'
                         ? 'Play Same Board'
-                        : 'New Zen'}
+                        : PORTAL
+                          ? `${t('play')} · ${t('endless')}`
+                          : 'New Zen'}
                   </span>
                 </button>
               </>
@@ -729,7 +735,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       : `Start Story · Level ${selectedLevel}`
                     : selectedMode === 'duel'
                       ? `Play This Same Board (${normalizeSeedCode(seedCode)})`
-                      : 'Play Endless Zen'}
+                      : PORTAL
+                        ? `${t('play')} · ${t('endless')}`
+                        : 'Play Endless Zen'}
                 </span>
               </button>
             )}
@@ -776,13 +784,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <span className="hidden sm:inline">Drag or Tap to Place · R Rotate · Z Undo · P Pause</span>
           <span className="sm:hidden">Drag or Tap to Place · R Rotate</span>
           <span aria-hidden="true">·</span>
+          {/* Portal builds hide the standalone policy page link (portals reject
+              external/outbound navigation); the in-game modal stays available. */}
           <button
             type="button"
             data-testid="title-privacy-link"
             onClick={onOpenPrivacyTerms}
             className="underline hover:text-[#2A1F15] dark:hover:text-[#F5EDE1] min-h-[28px]"
           >
-            Privacy &amp; Terms
+            {PORTAL ? 'Info' : 'Privacy & Terms'}
           </button>
         </footer>
       </div>

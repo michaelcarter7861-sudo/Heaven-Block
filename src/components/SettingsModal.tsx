@@ -1,5 +1,7 @@
 import { ENABLE_FULL_META } from '../game/features';
 import { isAdMobAvailable } from '../game/admob';
+import { PORTAL, PORTAL_HIDE_EXTERNAL_LINKS } from '../config/portalConfig';
+import { t, usePortalLang } from '../config/portalI18n';
 import React, { useState } from 'react';
 import {
   Check,
@@ -107,6 +109,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenHelp,
   onClose,
 }) => {
+  usePortalLang(); // re-render when Yandex switches the copy to Russian
   const [backupCode, setBackupCode] = useState<string>('');
   const [copiedBackup, setCopiedBackup] = useState<boolean>(false);
   const [restoreInput, setRestoreInput] = useState<string>('');
@@ -208,7 +211,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div className="w-full sm:max-w-md max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] border shadow-2xl bg-[#FAF5EC] border-[#D4C0A3] text-[#2A1F15] dark:bg-[#191410] dark:border-[#3D2E22] dark:text-[#F5EDE1]">
         <div className="flex items-center justify-between gap-2 mb-4">
           <div>
-            <h2 className="font-display text-xl font-bold">Settings & Save</h2>
+            <h2 className="font-display text-xl font-bold">
+              {PORTAL ? t('settings') : 'Settings & Save'}
+            </h2>
             <p className="text-xs text-[#6E5A46] dark:text-[#A4907B]">
               Preferences, offline backup & Play Store options
             </p>
@@ -422,7 +427,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <span className="inline-flex items-center gap-2">
               <Shield className="w-4 h-4 text-[#1E3A2F] dark:text-amber-300" />
-              <span>{requestingConsent ? 'Checking Ad Privacy…' : 'Ad Privacy & Consent (UMP)'}</span>
+              <span>{requestingConsent ? 'Checking Ad Privacy…' : 'Ad Privacy · Reward Options'}</span>
             </span>
             <span className="text-[11px] text-[#6E5A46] dark:text-[#A4907B]">
               {requestingConsent ? 'Please wait' : adConsentStatus === 'obtained' ? 'Ready' : 'Review'}
@@ -509,16 +514,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <span className="font-mono-num">
             HavenBlocks v{APP_VERSION} · Offline-First
           </span>
-          <a
-            href="/privacy.html"
-            target="_blank"
-            rel="noopener noreferrer"
-            title={APP_PACKAGE_ID}
-            className="inline-flex items-center gap-1 font-semibold text-[#1E3A2F] hover:underline dark:text-amber-300"
-          >
-            <span>Web Policy</span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
+          {/* Portal builds (CrazyGames / Yandex) never render outbound links. */}
+          {!PORTAL_HIDE_EXTERNAL_LINKS && (
+            <a
+              href="./privacy.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              title={APP_PACKAGE_ID}
+              className="inline-flex items-center gap-1 font-semibold text-[#1E3A2F] hover:underline dark:text-amber-300"
+            >
+              <span>Web Policy</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
         </div>
       </div>
     </div>

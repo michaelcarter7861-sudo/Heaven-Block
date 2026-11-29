@@ -62,6 +62,13 @@ jobs:
         run: npm run build
         env:
           VITE_ADMOB_REWARDED_ID: ${{ github.event.inputs.build_type == 'debug' && 'ca-app-pub-3940256099942544/5224354917' || secrets.ADMOB_REWARDED_AD_ID }}
+          # Rewarded-only ad waterfall (Unity Ads primary, Start.io fallback).
+          # Debug builds are locked to provider test ads. Release builds keep
+          # test mode on unless ADS_TEST_MODE is set to "false" in repo variables.
+          VITE_ADS_TEST_MODE: ${{ github.event.inputs.build_type == 'debug' && 'true' || (vars.ADS_TEST_MODE || 'true') }}
+          VITE_UNITY_GAME_ID: ${{ vars.UNITY_GAME_ID || '' }}
+          VITE_UNITY_REWARDED_ID: ${{ vars.UNITY_REWARDED_ID || '' }}
+          VITE_STARTIO_APP_ID: ${{ vars.STARTIO_APP_ID || '' }}
           # Optional public site used for “Play this same board” links in native builds.
           # Set a repository variable (not secret) named SHARE_BASE_URL, for example https://example.com.
           VITE_SHARE_BASE_URL: ${{ vars.SHARE_BASE_URL || '' }}
@@ -75,6 +82,34 @@ jobs:
         run: npx capacitor-assets generate --android
       - name: 🌿 Apply HavenBlocks Launcher and Splash Theme
         run: node scripts/patch-android-branding.mjs
+
+      - name: 🛡️ Disable Start.io Return Ads (zero forced ads)
+        run: |
+          # HavenBlocks ships zero forced ads. The AdWaterfall plugin already
+          # calls initParams(...).setReturnAdsEnabled(false), but pin it at the
+          # manifest level too so no manifest merge can re-enable return ads.
+          python3 - <<'PY'
+          from pathlib import Path
+
+          manifest = Path('android/app/src/main/AndroidManifest.xml')
+          if not manifest.exists():
+              raise SystemExit('Generated AndroidManifest.xml not found')
+
+          text = manifest.read_text()
+          if 'com.startapp.sdk.RETURN_ADS_ENABLED' in text:
+              raise SystemExit(0)
+
+          meta = (
+              '        <meta-data\n'
+              '            android:name="com.startapp.sdk.RETURN_ADS_ENABLED"\n'
+              '            android:value="false" />\n'
+          )
+          if '</application>' not in text:
+              raise SystemExit('AndroidManifest.xml has no <application> tag')
+          text = text.replace('</application>', meta + '    </application>', 1)
+          manifest.write_text(text)
+          print('Start.io return ads disabled in AndroidManifest.xml')
+          PY
 
       - name: ⚙️ Set Android SDK Versions
         run: |

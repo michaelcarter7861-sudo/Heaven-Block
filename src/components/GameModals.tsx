@@ -1,4 +1,6 @@
 import { ENABLE_FULL_META } from '../game/features';
+import { PORTAL, PORTAL_SHOW_DEV_CONTROLS } from '../config/portalConfig';
+import { t, usePortalLang } from '../config/portalI18n';
 import React, { useState } from 'react';
 import {
   ArrowRight,
@@ -48,29 +50,48 @@ interface PauseModalProps {
   onBackToTitle: () => void;
   onSelectTheme: (theme: VisualTheme) => void;
   onToggleMute: () => void;
+  /** Dev builds only (ADS_CONFIG.testMode): verify Unity Ads / Start.io on device. */
+  showDevAdTester?: boolean;
+  devAdStatus?: string | null;
+  devAdBusy?: boolean;
+  onTestRewardedAd?: () => void;
 }
 
-export const PauseModal: React.FC<PauseModalProps> = ({ stats, visualTheme, tip, muted, onResume, onRestart, onBackToTitle, onSelectTheme, onToggleMute }) => (
+export const PauseModal: React.FC<PauseModalProps> = ({ stats, visualTheme, tip, muted, onResume, onRestart, onBackToTitle, onSelectTheme, onToggleMute, showDevAdTester = false, devAdStatus, devAdBusy = false, onTestRewardedAd }) => {
+  usePortalLang(); // re-render when Yandex switches the copy to Russian
+  return (
   <div role="dialog" aria-modal="true" aria-label="Pause Menu" className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
     <div className="game-panel w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl border p-5 shadow-2xl">
-      <h2 className="text-center text-2xl font-black">Pause Menu</h2>
+      <h2 className="text-center text-2xl font-black">{PORTAL ? t('pause') : 'Pause Menu'}</h2>
       <p className="mt-1 mb-4 text-center text-xs opacity-75">{stats.levelTitle} · {stats.score.toLocaleString()} points</p>
       <div className="flex flex-col gap-3">
-        <button autoFocus type="button" onClick={onResume} className="game-button game-resume flex min-h-12 items-center justify-center gap-2 rounded-2xl"><Play className="size-5" />Resume</button>
-        <button type="button" onClick={onRestart} className="game-button flex min-h-12 items-center justify-center gap-2 rounded-2xl"><RotateCcw className="size-5" />Replay</button>
+        <button autoFocus type="button" onClick={onResume} className="game-button game-resume flex min-h-12 items-center justify-center gap-2 rounded-2xl"><Play className="size-5" />{PORTAL ? t('resume') : 'Resume'}</button>
+        <button type="button" onClick={onRestart} className="game-button flex min-h-12 items-center justify-center gap-2 rounded-2xl"><RotateCcw className="size-5" />{PORTAL ? t('replay') : 'Replay'}</button>
         <fieldset className="rounded-2xl border border-current/20 p-3">
-          <legend className="px-2 text-xs font-bold">Theme · {VISUAL_THEMES.find(t => t.id === visualTheme)?.name}</legend>
+          <legend className="px-2 text-xs font-bold">{PORTAL ? t('theme') : 'Theme'} · {VISUAL_THEMES.find(theme => theme.id === visualTheme)?.name}</legend>
           <div className="flex justify-between gap-2">
             {VISUAL_THEMES.map(theme => <button key={theme.id} type="button" aria-label={theme.name} aria-pressed={visualTheme === theme.id} onClick={() => onSelectTheme(theme.id)} className="grid size-10 place-items-center rounded-full border-2 border-white/40 shadow-md" style={{ background: theme.color, outline: visualTheme === theme.id ? '3px solid var(--game-text)' : undefined, outlineOffset: 2 }}>{visualTheme === theme.id && <Check className="size-5 text-white" />}</button>)}
           </div>
         </fieldset>
-        <button type="button" onClick={onToggleMute} aria-pressed={!muted} className="game-button flex min-h-12 items-center justify-center gap-2 rounded-2xl">{muted ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}Sound {muted ? 'Off' : 'On'}</button>
-        <button type="button" onClick={onBackToTitle} className="game-button flex min-h-12 items-center justify-center gap-2 rounded-2xl"><Home className="size-5" />Exit to Menu</button>
+        <button type="button" onClick={onToggleMute} aria-pressed={!muted} className="game-button flex min-h-12 items-center justify-center gap-2 rounded-2xl">{muted ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}{PORTAL ? t('sound') : 'Sound'} {muted ? 'Off' : 'On'}</button>
+        <button type="button" onClick={onBackToTitle} className="game-button flex min-h-12 items-center justify-center gap-2 rounded-2xl"><Home className="size-5" />{PORTAL ? t('exit') : 'Exit to Menu'}</button>
       </div>
+      {showDevAdTester && PORTAL_SHOW_DEV_CONTROLS && (
+        <div className="mt-3 flex flex-col gap-1.5 rounded-2xl border border-dashed border-current/25 p-3" data-testid="dev-ad-tester">
+          <button type="button" onClick={onTestRewardedAd} disabled={devAdBusy} className="game-button flex min-h-10 items-center justify-center gap-2 rounded-xl text-xs disabled:opacity-60">
+            <Film className="size-4" />
+            {devAdBusy ? 'Opening Ad…' : 'Test Rewarded Ad (Unity → Start.io)'}
+          </button>
+          <p role="status" className="text-center text-[11px] opacity-75">
+            {devAdStatus ?? 'Test mode · rewarded video only, no forced ads'}
+          </p>
+        </div>
+      )}
       <details className="mt-4 text-xs opacity-75"><summary className="cursor-pointer font-bold">Run info</summary><p className="mt-2">Fair-Play Seed · {stats.seedCode}</p><p>{stats.linesCleared} lines cleared</p>{tip && <p className="mt-2">{tip}</p>}<p>Daily milestones: 1,500+ points and beyond. Progress is kept during this run.</p></details>
     </div>
   </div>
-);
+  );
+};
 
 interface LeaveMatchModalProps {
   stats: RunStats;
@@ -306,6 +327,8 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
 interface GameOverModalProps {
   stats: RunStats;
   canRevive: boolean;
+  /** True while the rewarded video is opening, so the button cannot double-tap. */
+  reviveBusy?: boolean;
   reviveStatus: string | null;
   onViewBoard: () => void;
   canUndoRescue: boolean;
@@ -324,6 +347,7 @@ interface GameOverModalProps {
 export const GameOverModal: React.FC<GameOverModalProps> = ({
   stats,
   canRevive,
+  reviveBusy = false,
   reviveStatus,
   onViewBoard,
   canUndoRescue,
@@ -338,6 +362,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   onPlayAgain,
   onBackToTitle,
 }) => {
+  usePortalLang();
   const isNative = isNativePlatform();
   const [copied, setCopied] = useState(false);
   const [copyFallbackText, setCopyFallbackText] = useState<string | null>(null);
@@ -409,7 +434,9 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                   ? 'New Best Score'
                   : 'Board Full'}
           </div>
-          <h2 className="gameover-title font-display text-2xl font-bold">No Valid Moves Left</h2>
+          <h2 className="gameover-title font-display text-2xl font-bold">
+            {PORTAL ? t('gameOver') : 'No Valid Moves Left'}
+          </h2>
           {ENABLE_FULL_META && (stats.gemsAwarded ?? 0) > 0 && (
             <div
               data-testid="daily-gems-awarded"
@@ -489,7 +516,8 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               type="button"
               data-testid="ad-revive-3x3"
               onClick={onReviveClear3x3}
-              className="gameover-action w-full inline-flex items-center justify-center gap-2 min-h-[48px] px-5 py-2.5 rounded-xl font-semibold text-sm border border-amber-500/70 bg-amber-100 text-amber-950 hover:bg-amber-200 dark:bg-amber-500/20 dark:border-amber-400/60 dark:text-amber-200 dark:hover:bg-amber-500/30"
+              disabled={reviveBusy}
+              className="gameover-action w-full inline-flex items-center justify-center gap-2 min-h-[48px] px-5 py-2.5 rounded-xl font-semibold text-sm border border-amber-500/70 bg-amber-100 text-amber-950 hover:bg-amber-200 dark:bg-amber-500/20 dark:border-amber-400/60 dark:text-amber-200 dark:hover:bg-amber-500/30 disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {noAdsOwned ? (
                 <Sparkles className="w-4 h-4" />
@@ -497,13 +525,17 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                 <Film className="w-4 h-4" />
               )}
               <span>
-                {noAdsOwned
-                  ? lostStreakCount > 0
-                    ? `Clear 3×3 & Save ${lostStreakCount}/5 Streak (VIP)`
-                    : 'Clear 3×3 & Revive (VIP)'
-                  : lostStreakCount > 0
-                    ? `Watch Ad: Clear 3×3 & Save Streak`
-                    : 'Watch Ad: Clear 3×3 & Continue'}
+                {reviveBusy
+                  ? 'Opening Ad…'
+                  : noAdsOwned
+                    ? lostStreakCount > 0
+                      ? `Clear 3×3 & Save ${lostStreakCount}/5 Streak (VIP)`
+                      : 'Clear 3×3 & Revive (VIP)'
+                    : PORTAL
+                      ? t('watchAdToContinue')
+                      : lostStreakCount > 0
+                        ? `Watch Ad: Clear 3×3 & Save Streak`
+                        : 'Watch Ad: Clear 3×3 & Continue'}
               </span>
             </button>
           )}

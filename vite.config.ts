@@ -3,16 +3,56 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, type Plugin} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
+type PortalId = 'crazy' | 'yandex';
+
+const PORTAL_SDK_SRC: Record<PortalId, string> = {
+  crazy: 'https://sdk.crazygames.com/crazygames-sdk-v3.js',
+  yandex: '/sdk.js',
+};
+
+function readPortal(): PortalId | undefined {
+  const raw = (process.env.VITE_PORTAL ?? '').trim().toLowerCase();
+  if (raw === 'crazy' || raw === 'crazygames') return 'crazy';
+  if (raw === 'yandex' || raw === 'yandexgames') return 'yandex';
+  return undefined;
+}
+
+/**
+ * Injects the portal SDK <script> into index.html ONLY for that portal build.
+ * Default, Android and Cloudflare builds get neither script.
+ */
+function portalSdkPlugin(portal: PortalId | undefined): Plugin {
+  return {
+    name: 'havenblocks-portal-sdk',
+    apply: 'build',
+    transformIndexHtml(html) {
+      if (!portal) return html;
+      const tag = `<script src="${PORTAL_SDK_SRC[portal]}"></script>`;
+      return html.replace('</head>', `    ${tag}\n  </head>`);
+    },
+  };
+}
+
 export default defineConfig(() => {
+  const portal = readPortal();
   return {
     base: './',
+    build: {
+      // Portal builds get their own output folder; default build stays dist/.
+      outDir: portal ? `dist-${portal}` : 'dist',
+    },
     plugins: [
+      portalSdkPlugin(portal),
       react(),
       tailwindcss(),
-      VitePWA({
+      // Portal ZIPs are served by the portal itself: a service worker would
+      // fight their CDN and cache-busting, so PWA installation stays on the
+      // website / Android builds only.
+      !portal &&
+        VitePWA({
         registerType: 'autoUpdate',
         injectRegister: 'auto',
         devOptions: {
@@ -101,7 +141,10 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const distDir = path.resolve(
+            import.meta.dirname,
+            portal ? `dist-${portal}` : 'dist'
+          );
           const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {

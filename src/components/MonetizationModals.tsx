@@ -1,3 +1,4 @@
+import { PORTAL_HIDE_EXTERNAL_LINKS } from '../config/portalConfig';
 import React from 'react';
 import {
   Check,
@@ -348,13 +349,14 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
 
           <section>
             <h3 className="font-bold text-[#2A1F15] dark:text-[#F5EDE1] mb-1">
-              2. Optional Rewarded Ads &amp; Consent (Google UMP)
+              2. Optional Rewarded Ads
             </h3>
             <p>
-              HavenBlocks never forces disruptive interstitial ads. Watching a
-              rewarded ad for a Spin or Undo refill, or a 3×3 Revive, is strictly opt-in.
-              On Android builds using AdMob, regional privacy consent is
-              managed via Google User Messaging Platform (UMP).
+              HavenBlocks never forces disruptive ads — no banners, no
+              interstitials, no app-open or exit ads. Watching a rewarded video
+              for a Spin or Undo refill, or a 3×3 Revive, is strictly opt-in and
+              the reward is only granted after the video completes. Rewarded
+              video is served by Unity Ads with Start.io as a fallback network.
             </p>
           </section>
 
@@ -376,17 +378,23 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
             <p>
               You can erase all local game data immediately using{' '}
               <strong>Settings &rarr; Delete Local Save Data</strong> or by
-              clearing app storage on Android. View the standalone
-              policy page at{' '}
-              <a
-                href={`${import.meta.env.BASE_URL}privacy.html`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="underline font-semibold text-[#1E3A2F] dark:text-amber-300"
-              >
-                privacy.html
-              </a>
-              .
+              clearing app storage on Android.{' '}
+              {PORTAL_HIDE_EXTERNAL_LINKS ? (
+                <>The full standalone policy is available inside the game menu.</>
+              ) : (
+                <>
+                  View the standalone policy page at{' '}
+                  <a
+                    href={`${import.meta.env.BASE_URL}privacy.html`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline font-semibold text-[#1E3A2F] dark:text-amber-300"
+                  >
+                    privacy.html
+                  </a>
+                  .
+                </>
+              )}
             </p>
           </section>
         </div>

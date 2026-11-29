@@ -1,6 +1,9 @@
 node_modules/
 build/
 dist/
+# Portal build outputs (npm run build:crazy / build:yandex -> ZIP artifacts in CI).
+dist-crazy/
+dist-yandex/
 coverage/
 .DS_Store
 *.log
@@ -13,3 +16,8 @@ coverage/
 /assets/icon-background.png
 /assets/splash.png
 /assets/splash-dark.png
+
+# Android project is generated in CI by `npx cap add android` (see
+# .github/workflows/build-android.yml). The AdWaterfall native plugin lives in
+# packages/capacitor-ad-waterfall and is wired in automatically by `cap sync`.
+/android/
