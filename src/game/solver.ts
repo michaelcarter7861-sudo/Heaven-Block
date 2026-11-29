@@ -737,6 +737,38 @@ export function checkHasAnyPlayableMove(
   return false;
 }
 
+// --- Zen (endless) balance constants -----------------------------------------
+// Non-classic pentominoes are controlled PER TRAY (one roll per tray, hard cap
+// of one pentomino per tray) instead of the old per-slot ramp that produced
+// back-to-back jagged 5-cell shapes.
+const ZEN_NON_CLASSIC_TRAY_RATE: Record<number, number> = {
+  1: 0.15,
+  2: 0.22,
+  3: 0.28,
+  4: 0.35,
+  5: 0.4,
+};
+
+// L1-L3 never deal a non-classic pentomino on two consecutive trays.
+const ZEN_NON_CLASSIC_COOLDOWN_MAX_TIER = 3;
+
+// Board-pressure bands, measured as occupiedCells / 64 before scoring.
+const ZEN_PRESSURE_HIGH_MIN = 0.55;
+const ZEN_PRESSURE_DANGER_MIN = 0.72;
+
+type ZenBoardPressure = 'open' | 'relief' | 'danger';
+
+let zenLastTrayHadNonClassic = false;
+
+/** Test/run helper: forget the back-to-back pentomino cooldown state. */
+export function resetZenNonClassicCooldown(): void {
+  zenLastTrayHadNonClassic = false;
+}
+
+function trayHasNonClassicPentomino(pieces: PieceInstance[]): boolean {
+  return pieces.some((piece) => NON_CLASSIC_SHAPE_IDS.has(piece.shapeId));
+}
+
 const DDA_FRIENDLY_SHAPE_IDS = new Set([
   'dot_1',
   'sq_2x2',
@@ -793,10 +825,11 @@ export function getWeightedCatalog(
     classicTotal += item.weight;
   }
 
-  // Balance lock (arena/104b5d58): zen non-classic spawn share is half the
-  // legacy tier config, so L1..L5 spawn at 10% / 15% / 20% / 25% / 30%
-  // instead of the punishing 20% … 60% ramp.
-  const targetShare = Math.max(0.01, Math.min(0.99, tierCfg.nonClassicWeight * 0.5));
+  // Balance lock (arena/133e0a86): pentomino control is per-tray, so the pool
+  // weighting mirrors the per-tray spawn odds (L1 15% … L5 40% of trays)
+  // instead of the legacy per-slot 20% … 60% ramp that stacked jagged
+  // 5-cell shapes in back-to-back trays.
+  const targetShare = ZEN_NON_CLASSIC_TRAY_RATE[tierCfg.tier] ?? 0.4;
   const totalNonClassicWeight =
     classicTotal * (targetShare / Math.max(0.01, 1 - targetShare));
 
@@ -928,15 +961,126 @@ function countOpenPlacementsForTray(
   trayPieces: PieceInstance[],
   rotateCharges: number
 ): number {
+  // Clutch-relief scoring only probes the piece's base orientation plus one
+  // clockwise rotation, keeping the whole tray inside the 12ms budget.
+  const probeBudget = Math.min(rotateCharges, 1);
   let totalPlacements = 0;
   for (let i = 0; i < trayPieces.length; i++) {
     const orientations = getUniqueOrientations(trayPieces[i].cells);
     for (const orient of orientations) {
-      if (orient.steps > rotateCharges) continue;
+      if (orient.steps > probeBudget) continue;
       totalPlacements += getAllValidPlacementsMask(masks, orient.cells).length;
     }
   }
   return totalPlacements;
+}
+
+interface ZenCandidateScore {
+  pieces: PieceInstance[];
+  openPlacements: number;
+  // 3 = at least one placement clears a line right now, 2 = a placement sets
+  // up a line clear, 1 = line is one cell short of anything, 0 = no line close.
+  clutchSignal: number;
+  closenessSignal: number;
+}
+
+function scoreZenCandidate(
+  grid: Grid8x8,
+  masks: FastBoardMasks,
+  pieces: PieceInstance[],
+  rotateCharges: number,
+  deadlineMs: number,
+  needClutchSignal: boolean
+): ZenCandidateScore {
+  const openPlacements = countOpenPlacementsForTray(masks, pieces, rotateCharges);
+  const probeBudget = Math.min(rotateCharges, 1);
+
+  // Open boards (< 55% fill) only need the cheap openness measure; posture
+  // probing is reserved for the pressure bands where clutch relief matters.
+  if (!needClutchSignal) {
+    return { pieces, openPlacements, clutchSignal: 0, closenessSignal: 0 };
+  }
+
+  let bestClutch = 0;
+  let bestCloseness = 0;
+
+  for (const piece of pieces) {
+    // Already found a line-clearing placement: nothing left to prove.
+    if (bestClutch >= 3 || nowMs() >= deadlineMs) break;
+    const orientations = getUniqueOrientations(piece.cells);
+    for (const orient of orientations) {
+      if (orient.steps > probeBudget || nowMs() >= deadlineMs) continue;
+
+      let maxR = 0;
+      let maxC = 0;
+      for (const cell of orient.cells) {
+        if (cell.r > maxR) maxR = cell.r;
+        if (cell.c > maxC) maxC = cell.c;
+      }
+
+      for (let ar = 0; ar <= GRID_SIZE - 1 - maxR; ar++) {
+        // Clutch scoring is an optimization, never a correctness gate: bail
+        // out of posture probing once the wall-clock budget is spent (checked
+        // per anchor row so the 12ms cap is honoured without per-cell clocks).
+        if (nowMs() >= deadlineMs) break;
+        for (let ac = 0; ac <= GRID_SIZE - 1 - maxC; ac++) {
+          if (!canPlaceCells(grid, orient.cells, ar, ac)) continue;
+          const preview = previewPlacement(grid, orient.cells, ar, ac);
+          if (preview.totalClearedLines > 0) {
+            bestClutch = 3;
+            bestCloseness = 0;
+            continue;
+          }
+          if (bestClutch === 3) continue;
+          const closeness = getLineClosenessAfter(grid, preview);
+          if (closeness <= 1) {
+            if (bestClutch < 2) bestClutch = 2;
+          } else if (bestClutch < 2 && closeness <= 2) {
+            bestClutch = Math.max(bestClutch, 1);
+          }
+          if (closeness > bestCloseness) bestCloseness = closeness;
+        }
+      }
+    }
+  }
+
+  return { pieces, openPlacements, clutchSignal: bestClutch, closenessSignal: bestCloseness };
+}
+
+/** Fewest empty active cells left in any single row or column. */
+function getLineClosenessAfter(grid: Grid8x8, preview: PlacementPreview): number {
+  const placed = new Set<number>();
+  for (const cell of preview.targetCells) {
+    placed.add(cell.r * GRID_SIZE + cell.c);
+  }
+
+  let closest = GRID_SIZE;
+
+  for (let r = 0; r < GRID_SIZE; r++) {
+    let gaps = 0;
+    let active = 0;
+    for (let c = 0; c < GRID_SIZE; c++) {
+      const cell = grid[r][c];
+      if (cell?.kind === 'blocked') continue;
+      active++;
+      if (cell === null && !placed.has(r * GRID_SIZE + c)) gaps++;
+    }
+    if (active > 0 && gaps < closest) closest = gaps;
+  }
+
+  for (let c = 0; c < GRID_SIZE; c++) {
+    let gaps = 0;
+    let active = 0;
+    for (let r = 0; r < GRID_SIZE; r++) {
+      const cell = grid[r][c];
+      if (cell?.kind === 'blocked') continue;
+      active++;
+      if (cell === null && !placed.has(r * GRID_SIZE + c)) gaps++;
+    }
+    if (active > 0 && gaps < closest) closest = gaps;
+  }
+
+  return closest;
 }
 
 export function generateSolvableTray(
@@ -956,11 +1100,12 @@ export function generateSolvableTray(
 
   if (isZen) {
     const activeTierNum = options?.zenTier ?? getActiveTierState();
-    const tierCfg = getTierConfig(activeTierNum);
-    // Balance lock (arena/104b5d58): non-classic spawn share halves the legacy
-    // tier config (L1 10% … L5 30%), and a tray carries at most one
-    // non-classic pentomino so the other two slots stay classic and playable.
-    const targetShare = Math.max(0.01, Math.min(0.99, tierCfg.nonClassicWeight * 0.5));
+    // New run (or a garden rescue / undo back to a nearly empty board) clears
+    // the non-classic cooldown so a fresh run can never open on a locked state.
+    if (occupancy <= 4 / (GRID_SIZE * GRID_SIZE)) {
+      zenLastTrayHadNonClassic = false;
+    }
+
     const weighted = getWeightedCatalog(
       occupancy,
       Boolean(options?.ddaBoost),
@@ -976,87 +1121,164 @@ export function generateSolvableTray(
     const MAX_CANDIDATE_TRAYS = 6;
     const deadlineMs = nowMs() + 12;
 
+    const pressure: ZenBoardPressure =
+      occupancy >= ZEN_PRESSURE_DANGER_MIN
+        ? 'danger'
+        : occupancy >= ZEN_PRESSURE_HIGH_MIN
+          ? 'relief'
+          : 'open';
+
+    const tierRollRate = ZEN_NON_CLASSIC_TRAY_RATE[activeTierNum] ?? 0.4;
+    // Clutch relief halves 5-cell spawn odds; the danger zone drops them to 0.
+    const pressureMultiplier = pressure === 'open' ? 1 : pressure === 'relief' ? 0.5 : 0;
+    const cooldownActive =
+      activeTierNum <= ZEN_NON_CLASSIC_COOLDOWN_MAX_TIER && zenLastTrayHadNonClassic;
+    const nonClassicTrayChance = cooldownActive
+      ? 0
+      : Math.max(0, Math.min(1, tierRollRate * pressureMultiplier));
+
+    // Danger zone: strongly favour compact classic shapes (1-4 cells).
+    const compactClassicPool = classicPool.filter(
+      (item) => item.shape.cells.length <= 4
+    );
+    const slotClassicPool =
+      pressure === 'danger' && compactClassicPool.length > 0
+        ? compactClassicPool
+        : classicPool;
+
+    // Hole-Fixer pairing: a tray carrying a 5-cell pentomino keeps at least one
+    // compact classic piece (1-3 cells) in another slot.
+    const holeFixerPool = slotClassicPool.filter(
+      (item) => item.shape.cells.length <= 3
+    );
+    const fixerPool = holeFixerPool.length > 0 ? holeFixerPool : slotClassicPool;
+
+    // Open boards use the full candidate budget; pressure boards reserve the
+    // tail of the budget for the clutch-relief hunt below.
+    const candidatesInPhase = pressure === 'open' ? MAX_CANDIDATE_TRAYS : 3;
+
+    // ONE non-classic roll per tray (hard cap: at most one 5-cell shape per
+    // tray). Every main-phase candidate then honours that roll, so the chance
+    // below is the real per-tray rate instead of a per-slot compounding one.
+    const rollNonClassic =
+      nonClassicPool.length > 0 && rng.next() < nonClassicTrayChance;
+
     // Build one 3-piece candidate honoring the hard cap: maximum 1 non-classic
     // pentomino per tray, sitting in a uniformly random slot.
-    const buildZenCandidate = (): PieceInstance[] => {
+    const buildZenCandidate = (includeNonClassic: boolean): PieceInstance[] => {
       const slots = [0, 1, 2];
       for (let i = slots.length - 1; i > 0; i--) {
         const j = Math.floor(rng.next() * (i + 1));
         [slots[i], slots[j]] = [slots[j], slots[i]];
       }
       const pieces: PieceInstance[] = [];
-      const includeNonClassic =
-        nonClassicPool.length > 0 && rng.next() < targetShare;
       const nonClassicSlot = includeNonClassic ? slots[0] : -1;
+      const fixerSlot = includeNonClassic ? slots[1] : -1;
       for (const slot of slots) {
+        const pool =
+          slot === nonClassicSlot
+            ? nonClassicPool
+            : slot === fixerSlot
+              ? fixerPool
+              : slotClassicPool;
         pieces[slot] = createPieceInstance(
-          pickWeightedShape(
-            slot === nonClassicSlot ? nonClassicPool : classicPool,
-            rng
-          ),
+          pickWeightedShape(pool, rng),
           pickMaterial(rng)
         );
       }
       return pieces;
     };
 
-    interface OpenTray {
-      pieces: PieceInstance[];
-      openPlacements: number;
-    }
-    const solvable: OpenTray[] = [];
+    const solvable: ZenCandidateScore[] = [];
 
-    for (let attempt = 0; attempt < MAX_CANDIDATE_TRAYS; attempt++) {
+    for (let attempt = 0; attempt < candidatesInPhase; attempt++) {
       if (attempt > 0 && nowMs() >= deadlineMs) {
         break;
       }
 
-      const candidate = buildZenCandidate();
+      const candidate = buildZenCandidate(rollNonClassic);
 
       if (canSolveTray(grid, candidate, pocketPiece, rotateCharges, true)) {
         if (nowMs() >= deadlineMs) {
-          return decorateTrayPieces(
-            solvable.length > 0 ? solvable[0].pieces : candidate,
-            rng,
-            options
-          );
+          if (solvable.length === 0) {
+            return decorateTrayPieces(candidate, rng, options);
+          }
+          break;
         }
-        solvable.push({
-          pieces: candidate,
-          openPlacements: countOpenPlacementsForTray(
+        solvable.push(
+          scoreZenCandidate(
+            grid,
             masks,
             candidate,
-            rotateCharges
-          ),
-        });
+            rotateCharges,
+            deadlineMs,
+            pressure !== 'open'
+          )
+        );
         if (nowMs() >= deadlineMs) {
           break;
         }
       }
     }
 
-    if (solvable.length > 0) {
-      const tier = activeTierNum;
-      let chosen: PieceInstance[];
-      if (tier <= 2) {
-        // L1 & L2 (0-2,499): normal fair solvable trays. Never tighten.
-        chosen = solvable[0].pieces;
-      } else if (tier === 3) {
-        // L3 (2,500-4,499): moderate / median-openness solvable tray.
-        const byOpenness = [...solvable].sort(
-          (a, b) => a.openPlacements - b.openPlacements
+    // Clutch relief: under board pressure the final attempt deliberately hunts
+    // a compact classic tray that can clear a line right away.
+    if (pressure !== 'open' && nowMs() < deadlineMs) {
+      for (let probe = 0; probe < MAX_CANDIDATE_TRAYS; probe++) {
+        if (nowMs() >= deadlineMs) break;
+        const candidate = buildZenCandidate(false);
+        if (!canSolveTray(grid, candidate, pocketPiece, rotateCharges, true)) {
+          continue;
+        }
+        const score = scoreZenCandidate(
+          grid,
+          masks,
+          candidate,
+          rotateCharges,
+          deadlineMs,
+          true
         );
-        chosen = byOpenness[Math.floor(byOpenness.length / 2)].pieces;
-      } else {
-        // L4 & L5 (4,500+): tightest tray on at most 40% of trays; a flow
-        // tray otherwise so players keep breathing room to build combos.
-        const tightest = solvable.reduce(
-          (best, cur) =>
-            cur.openPlacements < best.openPlacements ? cur : best,
-          solvable[0]
-        );
-        chosen = rng.next() < 0.4 ? tightest.pieces : solvable[0].pieces;
+        solvable.push(score);
+        if (score.clutchSignal >= 2) break;
       }
+    }
+
+    if (solvable.length > 0) {
+      // Challenge comes from board clutter and the occasional non-classic
+      // shape - never from deliberately dealing the tightest / fewest-open-
+      // placements tray at any tier L1-L5.
+      const byOpenness = [...solvable].sort(
+        (a, b) => b.openPlacements - a.openPlacements
+      );
+      const maxOpenness = byOpenness[0].openPlacements;
+      // Keep at least two thirds of the most open candidate's placement room
+      // so a tray never feels suffocated.
+      const breathable = byOpenness.filter(
+        (score) => score.openPlacements * 3 >= maxOpenness * 2
+      );
+      const fair = breathable.length > 0 ? breathable : byOpenness;
+
+      // Clutch relief: under board pressure prefer a solvable tray that can
+      // clear a row/column right away (rewarding comeback) over a plain one.
+      const clutchTrays =
+        pressure === 'open' ? [] : fair.filter((s) => s.clutchSignal >= 3);
+      const setupTrays =
+        pressure === 'open' ? [] : fair.filter((s) => s.clutchSignal >= 2);
+
+      let pool = fair;
+      if (clutchTrays.length > 0) {
+        pool = clutchTrays;
+      } else if (setupTrays.length > 0) {
+        pool = setupTrays;
+      } else if (pressure === 'danger') {
+        const closestHalf = [...fair]
+          .sort((a, b) => a.closenessSignal - b.closenessSignal)
+          .slice(0, Math.max(1, Math.ceil(fair.length / 2)));
+        pool = closestHalf;
+      }
+
+      const chosen = pool[Math.floor(rng.next() * pool.length)].pieces;
+      zenLastTrayHadNonClassic = trayHasNonClassicPentomino(chosen);
       return decorateTrayPieces(chosen, rng, options);
     }
 
@@ -1088,6 +1310,7 @@ export function generateSolvableTray(
       return createPieceInstance(pickedShape, pickMaterial(rng));
     });
 
+    zenLastTrayHadNonClassic = trayHasNonClassicPentomino(fallbackCandidate);
     return decorateTrayPieces(fallbackCandidate, rng, options);
   }
 
