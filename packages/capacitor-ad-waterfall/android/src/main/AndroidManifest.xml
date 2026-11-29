@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Rewarded video needs network access for ad delivery.
+         No activities, services, providers or meta-data are declared here on
+         purpose: Unity Ads 4.x and Start.io 5.x both read their app/game IDs
+         from the initialize() call, so this manifest never injects placeholder
+         values that could clash during a release manifest merge. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+</manifest>

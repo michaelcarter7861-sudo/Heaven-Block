@@ -103,6 +103,7 @@ import {
   type RewardedAdPreviewStatus,
 } from './game/monetization';
 import { initAdMob } from './game/admob';
+import { ADS_CONFIG } from './config/adsConfig';
 import {
   hideNativeSplashScreen,
   registerAndroidBackHandler,
@@ -533,6 +534,8 @@ export default function App() {
   const [gameOverLocked, setGameOverLocked] = useState(false);
   const [showGameOverModal, setShowGameOverModal] = useState(false);
   const [reviveStatus, setReviveStatus] = useState<string | null>(null);
+  const [rewardPending, setRewardPending] = useState(false);
+  const [devAdStatus, setDevAdStatus] = useState<string | null>(null);
   const dragHoverRef = useRef<{ row?: number; col?: number; overPocket: boolean }>({ overPocket: false });
   const gameOverTimerRef = useRef<number | null>(null);
   const [dragSession, setDragSession] = useState<Pick<DragSession, 'source' | 'piece' | 'hasMoved'> | null>(null);
@@ -591,8 +594,17 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  // Refresh UMP consent on every native app launch. The AdMob SDK and
-  // rewarded inventory are initialized only after UMP permits ad requests.
+  // Opt-in rewarded waterfall (Unity Ads -> Start.io). Fire-and-forget so a
+  // slow ad SDK can never delay or block game startup, and dynamically imported
+  // so web/PWA bundles never carry the native ad bridge.
+  useEffect(() => {
+    void import('./services/adManager')
+      .then((mod) => mod.initAds())
+      .catch(() => undefined);
+  }, []);
+
+  // Refresh ad privacy state on every native app launch (AdMob isolation shim;
+  // the rewarded waterfall above is the only ad path that can show a video).
   useEffect(() => {
     let active = true;
     void initAdMob().then((consent) => {
@@ -1712,7 +1724,8 @@ export default function App() {
   }, [phase, mode, seedCode, dailyBonusDoubled, score, dailyBestScore, monetization.noAdsBundlePurchased, showBanner]);
 
   const handleReviveClear3x3 = useCallback(async () => {
-    if (reviveUsed || phase !== 'gameover') return;
+    if (reviveUsed || phase !== 'gameover' || rewardPending) return;
+    setRewardPending(true);
     setReviveStatus('Preparing optional reward…');
     const context = rewardContextRef.current;
     const res = await requestRewardedAd('REVIVE_CLEAR_3X3', () => {
@@ -1776,8 +1789,10 @@ export default function App() {
           : 'Revive Bonus Active'
       );
     }, { noAdsOwned: monetization.noAdsBundlePurchased });
+    setRewardPending(false);
     if (!res.rewarded && context === rewardContextRef.current) setReviveStatus(res.message ?? "Reward unavailable");
   }, [
+    rewardPending,
     reviveUsed,
     phase,
     pocketCooldown,
@@ -1794,6 +1809,25 @@ export default function App() {
     settings.screenShakeEnabled,
     showBanner,
   ]);
+
+  const handleDevTestRewardedAd = useCallback(async () => {
+    if (rewardPending) return;
+    setRewardPending(true);
+    setDevAdStatus('Opening rewarded video…');
+    try {
+      const waterfall = await import('./services/adManager');
+      const result = await waterfall.showRewardedAd('DEV_TEST');
+      setDevAdStatus(
+        result.rewarded
+          ? `Rewarded ✓ via ${result.provider}`
+          : `No reward · ${result.provider}${result.reason ? ` (${result.reason})` : ''}`
+      );
+    } catch {
+      setDevAdStatus('Rewarded ad failed to open.');
+    } finally {
+      setRewardPending(false);
+    }
+  }, [rewardPending]);
 
   const handleDoubleVictoryStars = useCallback(async () => {
     if (starsDoubledThisRun) return;
@@ -3842,6 +3876,10 @@ export default function App() {
           }}
           onSelectTheme={setVisualTheme}
           onToggleMute={toggleMute}
+          showDevAdTester={ADS_CONFIG.testMode}
+          devAdStatus={devAdStatus}
+          devAdBusy={rewardPending}
+          onTestRewardedAd={handleDevTestRewardedAd}
         />
       )}
 
@@ -3906,6 +3944,7 @@ export default function App() {
         <GameOverModal
           onViewBoard={handleViewBoard}
           canRevive={!reviveUsed}
+          reviveBusy={rewardPending}
           reviveStatus={reviveStatus}
           stats={runStats}
           canUndoRescue={undoCharges > 0 && undoStack.length > 0}

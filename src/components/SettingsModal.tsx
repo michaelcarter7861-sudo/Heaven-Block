@@ -422,7 +422,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <span className="inline-flex items-center gap-2">
               <Shield className="w-4 h-4 text-[#1E3A2F] dark:text-amber-300" />
-              <span>{requestingConsent ? 'Checking Ad Privacy…' : 'Ad Privacy & Consent (UMP)'}</span>
+              <span>{requestingConsent ? 'Checking Ad Privacy…' : 'Ad Privacy · Reward Options'}</span>
             </span>
             <span className="text-[11px] text-[#6E5A46] dark:text-[#A4907B]">
               {requestingConsent ? 'Please wait' : adConsentStatus === 'obtained' ? 'Ready' : 'Review'}

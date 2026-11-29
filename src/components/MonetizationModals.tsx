@@ -348,13 +348,14 @@ export const PrivacyTermsModal: React.FC<PrivacyTermsModalProps> = ({
 
           <section>
             <h3 className="font-bold text-[#2A1F15] dark:text-[#F5EDE1] mb-1">
-              2. Optional Rewarded Ads &amp; Consent (Google UMP)
+              2. Optional Rewarded Ads
             </h3>
             <p>
-              HavenBlocks never forces disruptive interstitial ads. Watching a
-              rewarded ad for a Spin or Undo refill, or a 3×3 Revive, is strictly opt-in.
-              On Android builds using AdMob, regional privacy consent is
-              managed via Google User Messaging Platform (UMP).
+              HavenBlocks never forces disruptive ads — no banners, no
+              interstitials, no app-open or exit ads. Watching a rewarded video
+              for a Spin or Undo refill, or a 3×3 Revive, is strictly opt-in and
+              the reward is only granted after the video completes. Rewarded
+              video is served by Unity Ads with Start.io as a fallback network.
             </p>
           </section>
 
