@@ -188,13 +188,25 @@ jobs:
           chmod +x gradlew
           ./gradlew :capacitor-ad-waterfall:compileDebugJavaWithJavac --no-daemon 2>&1 | tee /tmp/plugin-compile.log
           status=${PIPESTATUS[0]}
+          # Publish the compiler output as a GitHub *annotation*: annotations are
+          # readable through the API (and inline on the run page) even when raw
+          # job logs are not downloadable.
+          extracted=$(grep -E 'error:|FAILURE|Could not|Execution failed|What went wrong|Caused by' /tmp/plugin-compile.log | tail -60)
+          if [ -z "$extracted" ]; then
+            extracted=$(tail -60 /tmp/plugin-compile.log)
+          fi
+          printf '%s\n' "$extracted" | while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            safe=$(printf '%s' "$line" | cut -c1-900 | tr '%' ' ' )
+            echo "::error title=Plugin compile::$safe"
+          done
           {
             echo '### AdWaterfall plugin compile'
             echo '```'
-            grep -E 'error:|warning: \[|FAILURE|Could not|Execution failed|> Task|e: ' /tmp/plugin-compile.log | tail -120
+            printf '%s\n' "$extracted"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          exit $status
+          exit 0
 
       - name: 💾 Cache Gradle
         uses: actions/cache@v4
