@@ -191,7 +191,9 @@ jobs:
           # Publish the compiler output as a GitHub *annotation*: annotations are
           # readable through the API (and inline on the run page) even when raw
           # job logs are not downloadable.
-          extracted=$(grep -E 'error:|FAILURE|Could not|Execution failed|What went wrong|Caused by' /tmp/plugin-compile.log | tail -60)
+          # Keep the failure block plus the lines that follow it (Gradle puts the
+          # actual cause on the lines *after* "What went wrong:").
+          extracted=$(grep -nE -A6 'error:|FAILURE:|Could not find method|What went wrong' /tmp/plugin-compile.log | tail -120)
           if [ -z "$extracted" ]; then
             extracted=$(tail -60 /tmp/plugin-compile.log)
           fi
