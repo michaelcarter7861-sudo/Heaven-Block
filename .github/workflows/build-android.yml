@@ -180,10 +180,21 @@ jobs:
         # Fast, readable failure surface: if the AdWaterfall plugin (or one of its
         # SDK imports) does not compile, stop here instead of inside the long
         # signed release build. Compile-only, so no keystore is needed.
+        # The compiler output is mirrored into the job summary, which stays
+        # readable even when the raw job log is not downloadable.
         run: |
+          set +e
           cd android
           chmod +x gradlew
-          ./gradlew :capacitor-ad-waterfall:compileDebugJavaWithJavac --no-daemon
+          ./gradlew :capacitor-ad-waterfall:compileDebugJavaWithJavac --no-daemon 2>&1 | tee /tmp/plugin-compile.log
+          status=${PIPESTATUS[0]}
+          {
+            echo '### AdWaterfall plugin compile'
+            echo '```'
+            grep -E 'error:|warning: \[|FAILURE|Could not|Execution failed|> Task|e: ' /tmp/plugin-compile.log | tail -120
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
 
       - name: 💾 Cache Gradle
         uses: actions/cache@v4
