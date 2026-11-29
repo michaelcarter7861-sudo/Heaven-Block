@@ -176,6 +176,15 @@ jobs:
       - name: 🔄 Sync Capacitor
         run: npx cap sync android
 
+      - name: 🧱 Compile Plugin Java (fail fast)
+        # Fast, readable failure surface: if the AdWaterfall plugin (or one of its
+        # SDK imports) does not compile, stop here instead of inside the long
+        # signed release build. Compile-only, so no keystore is needed.
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew :capacitor-ad-waterfall:compileDebugJavaWithJavac --no-daemon
+
       - name: 💾 Cache Gradle
         uses: actions/cache@v4
         with:
