@@ -1,17 +1,22 @@
+apply plugin: 'com.android.library'
+
+// SDK levels come from the host app (android/variables.gradle) when present,
+// with safe fallbacks for standalone builds. These are this module's own extra
+// properties, so they are read unqualified below.
 ext {
-    // Fallbacks used only when the host app has not defined variables.gradle.
     capAdWaterfallCompileSdk = rootProject.ext.has('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 36
     capAdWaterfallMinSdk = rootProject.ext.has('minSdkVersion') ? rootProject.ext.minSdkVersion : 24
     capAdWaterfallTargetSdk = rootProject.ext.has('targetSdkVersion') ? rootProject.ext.targetSdkVersion : 36
+    androidxAppCompatVersion = rootProject.ext.has('androidxAppCompatVersion') ? rootProject.ext.androidxAppCompatVersion : '1.7.0'
 }
 
 android {
     namespace "com.capacitor.adwaterfall"
-    compileSdk rootProject.ext.capAdWaterfallCompileSdk
+    compileSdk capAdWaterfallCompileSdk
 
     defaultConfig {
-        minSdk rootProject.ext.capAdWaterfallMinSdk
-        targetSdk rootProject.ext.capAdWaterfallTargetSdk
+        minSdk capAdWaterfallMinSdk
+        targetSdk capAdWaterfallTargetSdk
     }
 
     compileOptions {
@@ -38,6 +43,9 @@ repositories {
 dependencies {
     implementation fileTree(dir: 'libs', include: ['*.jar'])
     implementation project(':capacitor-android')
+    // Capacitor's getActivity() is typed as AppCompatActivity, so the appcompat
+    // API must be on this module's compile classpath as well.
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
 
     // Rewarded video only. No mediation adapters, banner SDKs or interstitial
     // SDKs are added anywhere in this plugin.

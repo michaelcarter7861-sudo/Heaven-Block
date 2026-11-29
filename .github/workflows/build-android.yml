@@ -176,6 +176,40 @@ jobs:
       - name: 🔄 Sync Capacitor
         run: npx cap sync android
 
+      - name: 🧱 Compile Plugin Java (fail fast)
+        # Fast, readable failure surface: if the AdWaterfall plugin (or one of its
+        # SDK imports) does not compile, stop here instead of inside the long
+        # signed release build. Compile-only, so no keystore is needed.
+        # The compiler output is mirrored into the job summary, which stays
+        # readable even when the raw job log is not downloadable.
+        run: |
+          set +e
+          cd android
+          chmod +x gradlew
+          ./gradlew :capacitor-ad-waterfall:compileDebugJavaWithJavac --no-daemon 2>&1 | tee /tmp/plugin-compile.log
+          status=${PIPESTATUS[0]}
+          # Publish the compiler output as a GitHub *annotation*: annotations are
+          # readable through the API (and inline on the run page) even when raw
+          # job logs are not downloadable.
+          # Keep the failure block plus the lines that follow it (Gradle puts the
+          # actual cause on the lines *after* "What went wrong:").
+          extracted=$(grep -nE -A6 'error:|FAILURE:|Could not find method|What went wrong' /tmp/plugin-compile.log | tail -120)
+          if [ -z "$extracted" ]; then
+            extracted=$(tail -60 /tmp/plugin-compile.log)
+          fi
+          printf '%s\n' "$extracted" | while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            safe=$(printf '%s' "$line" | cut -c1-900 | tr '%' ' ' )
+            echo "::error title=Plugin compile::$safe"
+          done
+          {
+            echo '### AdWaterfall plugin compile'
+            echo '```'
+            printf '%s\n' "$extracted"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
       - name: 💾 Cache Gradle
         uses: actions/cache@v4
         with:
