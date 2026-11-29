@@ -66,6 +66,23 @@ npm run build:yandex && (cd dist-yandex && zip -r -9 ../havenblocks-yandex.zip .
   and a centred crisp play column at 1280×720 / 1920×1080 with no horizontal
   overflow.
 
+## Integration notes
+
+- **native vs web ads.** "Native" in this repo means the Capacitor Android
+  shell, not a browser. `isNativeRuntime()` therefore resolves to `false` inside
+  the portal iframe, which is correct: portal builds must not touch the
+  Capacitor waterfall. Instead `IS_PORTAL_BUILD` short-circuits
+  `isRewardedAdSupported()`, `canRequestPuzzleReward()` and
+  `showRewardedAd()` before any native check runs, so the opt-in rewarded
+  buttons stay available and hand off to `portalSdk`.
+- **CrazyGames `requestAd`.** `adStarted` pauses game audio, `adFinished` grants
+  the reward, `adError` resolves as unavailable. A promise rejection (no fill)
+  is caught and resolves as unavailable too, and the 90 s watchdog is the last
+  resort.
+- **Yandex `adv.showRewardedVideo`.** `onRewarded` only sets a flag; the promise
+  resolves in `onClose` (`reason: 'skipped'` when the flag is unset) or
+  `onError` (`reason: 'unavailable'`).
+
 ## Review checklist
 
 Before uploading:
